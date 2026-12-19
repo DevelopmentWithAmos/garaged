@@ -1,0 +1,59 @@
+<resources>
+    <string name="app_name">GarageFlow</string>
+    <string name="brand_tagline">Smart Garage. Smarter Management.</string>
+    <string name="brand_subtitle">AI-Powered Garage Management SaaS</string>
+
+    <!-- Navigation -->
+    <string name="nav_overview">Overview</string>
+    <string name="nav_components">Design</string>
+    <string name="nav_roles">Roles</string>
+    <string name="nav_firebase">Firebase</string>
+    <string name="cd_back">Navigate back</string>
+    <string name="cd_logo">GarageFlow logo</string>
+    <string name="cd_hero_banner">Modern minimalist GarageFlow automotive studio interior</string>
+
+    <!-- Splash -->
+    <string name="splash_initializing">Initializing GarageFlow Workspace</string>
+    <string name="splash_version">Foundation v1.0</string>
+
+    <!-- Overview -->
+    <string name="overview_hero_title">Built for Modern Service Bays</string>
+    <string name="overview_hero_body">Clean feature-based architecture with a premium white glassmorphism design system, role-based navigation, and Firebase service contracts.</string>
+    <string name="overview_hero_cta">Explore Design System</string>
+    <string name="overview_firebase_badge">Not Configured</string>
+    <string name="overview_firebase_title">Firebase Backend Pending Setup</string>
+    <string name="overview_firebase_body">Service interfaces and repository contracts are ready. No fake credentials are bundled.</string>
+    <string name="overview_platform_note">Native Android (Jetpack Compose) Foundation</string>
+
+    <!-- Sections -->
+    <string name="section_architecture">Architecture Blueprint</string>
+    <string name="section_roles">Role-Based Navigation</string>
+    <string name="section_modules">Feature Modules</string>
+    <string name="section_glass_mode">Glassmorphism Effects</string>
+    <string name="section_colors">Color Palette</string>
+    <string name="section_typography">Typography Scale</string>
+    <string name="section_buttons">Buttons &amp; Actions</string>
+    <string name="section_inputs">Modern Text Fields</string>
+    <string name="section_badges">Status Badges</string>
+    <string name="section_feedback">Feedback &amp; States</string>
+    <string name="section_firebase_services">Firebase Services</string>
+    <string name="section_firebase_setup">Setup Guide (FlutterFire &amp; Android)</string>
+    <string name="section_collections">Firestore Collections</string>
+
+    <!-- Actions -->
+    <string name="action_preview_role">Preview Role</string>
+    <string name="action_retry">Retry Connection</string>
+    <string name="action_reset">Reset Demo</string>
+    <string name="action_copy_cmd">Copy Command</string>
+    <string name="action_primary">Primary Action</string>
+    <string name="action_secondary">Secondary</string>
+    <string name="action_gradient">Launch Workspace</string>
+    <string name="action_replay_splash">Replay Splash</string>
+    <string name="empty_jobs_title">No Active Job Cards</string>
+    <string name="empty_jobs_message">Connect Cloud Firestore to stream real-time service orders across bays.</string>
+    <string name="error_firebase_title">Firebase Not Connected</string>
+    <string name="error_firebase_message">Run Firebase configuration before authenticating users or reading live garage data.</string>
+    <string name="msg_copied">Copied command to clipboard</string>
+    <string name="msg_action_triggered">Action triggered successfully</string>
+    <string name="msg_firebase_stub">Firebase is awaiting project configuration</string>
+</resources>

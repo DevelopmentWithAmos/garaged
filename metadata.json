@@ -1,0 +1,6 @@
+{
+  "name": "GarageFlow",
+  "description": "Smart Garage. Smarter Management. Garage management SaaS foundation featuring a premium white glassmorphism design system, animated splash screen, role-based navigation, and Firebase service architecture.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

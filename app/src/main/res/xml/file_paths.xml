@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path name="jobcard_pdfs" path="jobcard_pdfs/" />
+    <files-path name="vehicle_photos" path="vehicle_photos/" />
+</paths>

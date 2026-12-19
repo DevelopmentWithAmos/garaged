@@ -1,0 +1,277 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated GarageFlow user profile linked to a single garage and role. Passwords are never stored in Firestore.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "fullName": { "type": "string" },
+        "email": { "type": "string" },
+        "mobile": { "type": "string" },
+        "role": { "type": "string", "enum": ["ADMIN", "OWNER", "STAFF", "MECHANIC", "HELPER"] },
+        "garageId": { "type": "string" },
+        "active": { "type": "boolean" },
+        "emailVerified": { "type": "boolean" },
+        "adminNotes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "fullName", "email", "mobile", "role", "garageId", "active", "emailVerified", "createdAt", "updatedAt"]
+    },
+    "Garage": {
+      "title": "Garage",
+      "description": "Registered garage tenant entity created during owner onboarding.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "garageName": { "type": "string" },
+        "garageType": { "type": "string", "enum": ["CAR", "BIKE", "BOTH", "OTHER"] },
+        "contactNumber": { "type": "string" },
+        "address": { "type": "string" },
+        "city": { "type": "string" },
+        "state": { "type": "string" },
+        "pinCode": { "type": "string" },
+        "registrationStatus": { "type": "string", "enum": ["PENDING", "ACTIVE", "REJECTED", "SUSPENDED"] },
+        "rejectionReason": { "type": "string" },
+        "adminNotes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "garageName", "garageType", "contactNumber", "address", "city", "state", "pinCode", "registrationStatus", "createdAt", "updatedAt"]
+    },
+    "GarageMember": {
+      "title": "GarageMember",
+      "description": "Role and configurable permissions record for a member inside a garage.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "fullName": { "type": "string" },
+        "email": { "type": "string" },
+        "role": { "type": "string", "enum": ["OWNER", "STAFF", "MECHANIC", "HELPER"] },
+        "designation": { "type": "string" },
+        "specialization": { "type": "string" },
+        "active": { "type": "boolean" },
+        "permissions": { "type": "array" },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "fullName", "email", "role", "designation", "specialization", "active", "permissions", "joinedAt", "updatedAt"]
+    },
+    "PermissionLog": {
+      "title": "PermissionLog",
+      "description": "Append-only log of member permission updates inside a garage.",
+      "type": "object",
+      "properties": {
+        "changedBy": { "type": "string" },
+        "targetUserId": { "type": "string" },
+        "targetName": { "type": "string" },
+        "previousPermissions": { "type": "array" },
+        "updatedPermissions": { "type": "array" },
+        "reason": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["changedBy", "targetUserId", "targetName", "previousPermissions", "updatedPermissions", "reason", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Append-only platform and garage governance audit log.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string" },
+        "garageId": { "type": "string" },
+        "action": { "type": "string" },
+        "targetType": { "type": "string" },
+        "targetId": { "type": "string" },
+        "summary": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "garageId", "action", "targetType", "targetId", "summary", "createdAt"]
+    },
+    "GarageInvitation": {
+      "title": "GarageInvitation",
+      "description": "Staff/Mechanic/Helper invitation issued by an active garage owner or admin.",
+      "type": "object",
+      "properties": {
+        "garageId": { "type": "string" },
+        "invitedBy": { "type": "string" },
+        "invitedContact": { "type": "string" },
+        "assignedRole": { "type": "string", "enum": ["STAFF", "MECHANIC", "HELPER"] },
+        "invitationStatus": { "type": "string", "enum": ["PENDING", "ACCEPTED", "REVOKED", "EXPIRED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["garageId", "invitedBy", "invitedContact", "assignedRole", "invitationStatus", "createdAt", "expiresAt"]
+    },
+    "PlatformSettings": {
+      "title": "PlatformSettings",
+      "description": "Global SaaS configuration managed strictly by platform Admin.",
+      "type": "object",
+      "properties": {
+        "platformName": { "type": "string" },
+        "supportEmail": { "type": "string" },
+        "supportPhone": { "type": "string" },
+        "defaultPlanName": { "type": "string" },
+        "defaultTrialDays": { "type": "number" },
+        "notificationsEnabled": { "type": "boolean" },
+        "maintenanceMode": { "type": "boolean" },
+        "termsUrl": { "type": "string" },
+        "privacyUrl": { "type": "string" },
+        "policyNote": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["platformName", "defaultPlanName", "defaultTrialDays", "notificationsEnabled", "maintenanceMode", "updatedAt"]
+    },
+    "SubscriptionPlan": {
+      "title": "SubscriptionPlan",
+      "description": "Configurable SaaS pricing plan managed by platform Admin.",
+      "type": "object",
+      "properties": {
+        "planName": { "type": "string" },
+        "monthlyPrice": { "type": "number" },
+        "yearlyPrice": { "type": "number" },
+        "currency": { "type": "string" },
+        "trialDays": { "type": "number" },
+        "maxBranches": { "type": "number" },
+        "maxStaff": { "type": "number" },
+        "maxMechanics": { "type": "number" },
+        "maxHelpers": { "type": "number" },
+        "storageLimitMb": { "type": "number" },
+        "features": { "type": "array" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["planName", "monthlyPrice", "yearlyPrice", "currency", "trialDays", "maxBranches", "maxStaff", "maxMechanics", "maxHelpers", "storageLimitMb", "features", "active", "createdAt", "updatedAt"]
+    },
+    "Subscription": {
+      "title": "Subscription",
+      "description": "Per-garage SaaS subscription record.",
+      "type": "object",
+      "properties": {
+        "garageId": { "type": "string" },
+        "garageName": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "planId": { "type": "string" },
+        "planName": { "type": "string" },
+        "billingCycle": { "type": "string", "enum": ["MONTHLY", "YEARLY"] },
+        "status": { "type": "string", "enum": ["ACTIVE", "TRIAL", "EXPIRED", "CANCELLED", "PAYMENT_PENDING", "SUSPENDED"] },
+        "paymentStatus": { "type": "string", "enum": ["SUCCEEDED", "PENDING", "FAILED", "REFUNDED"] },
+        "startDate": { "type": "string", "format": "date-time" },
+        "expiryDate": { "type": "string", "format": "date-time" },
+        "renewalDate": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["garageId", "garageName", "ownerId", "planId", "planName", "billingCycle", "status", "paymentStatus", "createdAt", "updatedAt"]
+    },
+    "PlatformPayment": {
+      "title": "PlatformPayment",
+      "description": "Backend-verified subscription payment ledger record. Clients cannot create or mutate payment status.",
+      "type": "object",
+      "properties": {
+        "garageId": { "type": "string" },
+        "garageName": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "ownerName": { "type": "string" },
+        "planName": { "type": "string" },
+        "amount": { "type": "number" },
+        "currency": { "type": "string" },
+        "paymentMethod": { "type": "string" },
+        "transactionRef": { "type": "string" },
+        "paymentStatus": { "type": "string", "enum": ["SUCCEEDED", "PENDING", "FAILED", "REFUNDED"] },
+        "note": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["garageId", "garageName", "ownerId", "amount", "currency", "paymentStatus", "createdAt"]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "Support request or complaint raised by a garage user and managed by platform Admin.",
+      "type": "object",
+      "properties": {
+        "garageId": { "type": "string" },
+        "garageName": { "type": "string" },
+        "submittedByUid": { "type": "string" },
+        "submittedByName": { "type": "string" },
+        "submittedByRole": { "type": "string" },
+        "subject": { "type": "string" },
+        "message": { "type": "string" },
+        "priority": { "type": "string", "enum": ["LOW", "MEDIUM", "HIGH", "URGENT"] },
+        "status": { "type": "string", "enum": ["OPEN", "IN_PROGRESS", "WAITING_FOR_RESPONSE", "RESOLVED", "CLOSED"] },
+        "assignedTo": { "type": "string" },
+        "internalNotes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["garageId", "garageName", "submittedByUid", "submittedByName", "submittedByRole", "subject", "message", "priority", "status", "assignedTo", "internalNotes", "createdAt", "updatedAt"]
+    },
+    "TicketReply": {
+      "title": "TicketReply",
+      "description": "Append-only reply on a support ticket.",
+      "type": "object",
+      "properties": {
+        "authorUid": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorRole": { "type": "string" },
+        "body": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorUid", "authorName", "authorRole", "body", "createdAt"]
+    },
+    "PlatformAnnouncement": {
+      "title": "PlatformAnnouncement",
+      "description": "Platform announcement queued for backend FCM dispatch.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "type": { "type": "string", "enum": ["GENERAL", "MAINTENANCE", "NEW_FEATURE", "SUBSCRIPTION_REMINDER", "SYSTEM_NOTICE"] },
+        "targetAudience": { "type": "string", "enum": ["ALL_GARAGES", "ACTIVE_GARAGES", "TRIAL_USERS", "EXPIRING_SUBSCRIPTIONS", "SELECTED_PLAN"] },
+        "targetPlanName": { "type": "string" },
+        "deliveryMode": { "type": "string", "enum": ["IMMEDIATE", "SCHEDULED"] },
+        "scheduledFor": { "type": "string", "format": "date-time" },
+        "deliveryStatus": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "message", "type", "targetAudience", "targetPlanName", "deliveryMode", "deliveryStatus", "createdBy", "createdAt"]
+    },
+    "PlatformAnalytics": {
+      "title": "PlatformAnalytics",
+      "description": "Backend-maintained aggregated platform statistics.",
+      "type": "object",
+      "properties": {
+        "totalCollectedRevenue": { "type": "number" },
+        "monthlyRecurringRevenue": { "type": "number" },
+        "yearlyRecurringRevenue": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["totalCollectedRevenue", "monthlyRecurringRevenue", "yearlyRecurringRevenue", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Server-managed platform admin marker document.",
+      "type": "object",
+      "properties": { "enabled": { "type": "boolean" } },
+      "required": ["enabled"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": { "schema": { "$ref": "#/entities/UserProfile" }, "description": "User profiles isolated to owner UID or platform Admin." },
+    "/garages/{garageId}": { "schema": { "$ref": "#/entities/Garage" }, "description": "Garage tenants scoped to ownerId or platform Admin." },
+    "/garages/{garageId}/members/{memberUid}": { "schema": { "$ref": "#/entities/GarageMember" }, "description": "Garage team memberships and configurable RBAC permissions. Admin has collectionGroup read access." },
+    "/garages/{garageId}/permissionLogs/{logId}": { "schema": { "$ref": "#/entities/PermissionLog" }, "description": "Append-only permission change history per garage." },
+    "/auditLogs/{logId}": { "schema": { "$ref": "#/entities/AuditLog" }, "description": "Append-only security and governance audit trail." },
+    "/garageInvitations/{invitationId}": { "schema": { "$ref": "#/entities/GarageInvitation" }, "description": "Role invitations issued by active garage owners or Admin." },
+    "/platformSettings/{settingId}": { "schema": { "$ref": "#/entities/PlatformSettings" }, "description": "Global platform configuration (Admin write, authenticated read)." },
+    "/subscriptionPlans/{planId}": { "schema": { "$ref": "#/entities/SubscriptionPlan" }, "description": "Configurable SaaS pricing plans (Admin write, authenticated read)." },
+    "/subscriptions/{subscriptionId}": { "schema": { "$ref": "#/entities/Subscription" }, "description": "Garage subscriptions (Admin write, owner/Admin read)." },
+    "/platformPayments/{paymentId}": { "schema": { "$ref": "#/entities/PlatformPayment" }, "description": "Gateway-verified payment ledger (Admin/owner read only; backend writes exclusively)." },
+    "/supportTickets/{ticketId}": { "schema": { "$ref": "#/entities/SupportTicket" }, "description": "Support requests raised by garage users and handled by Admin." },
+    "/supportTickets/{ticketId}/replies/{replyId}": { "schema": { "$ref": "#/entities/TicketReply" }, "description": "Append-only support ticket reply history." },
+    "/platformAnnouncements/{announcementId}": { "schema": { "$ref": "#/entities/PlatformAnnouncement" }, "description": "Platform notifications queued for backend FCM dispatch." },
+    "/platformAnalytics/{docId}": { "schema": { "$ref": "#/entities/PlatformAnalytics" }, "description": "Backend-aggregated platform analytics (Admin read only)." },
+    "/admins/{adminUid}": { "schema": { "$ref": "#/entities/AdminRecord" }, "description": "Admin allowlist managed strictly via Firebase Console / Admin SDK." }
+  }
+}

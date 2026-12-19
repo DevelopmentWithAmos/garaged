@@ -1,0 +1,1176 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny all reads and writes by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        ('email_verified' in request.auth.token &&
+         request.auth.token.email_verified == true &&
+         'email' in request.auth.token &&
+         request.auth.token.email == 'builtbiamos@gmail.com') ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isGarageOwner(garageId) {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/garages/$(garageId)) &&
+             get(/databases/$(database)/documents/garages/$(garageId)).data.ownerId == request.auth.uid;
+    }
+
+    function isActiveGarageOwner(garageId) {
+      return isGarageOwner(garageId) &&
+             get(/databases/$(database)/documents/garages/$(garageId)).data.registrationStatus == 'ACTIVE';
+    }
+
+    function isValidTimestampPastOrNow(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function hasNoPlatformOnlyPermissions(perms) {
+      return !perms.hasAny(['platform.manage', 'subscription.manage']);
+    }
+
+    function isValidPermissionList(perms) {
+      return perms is list &&
+             perms.size() <= 55 &&
+             (perms.size() == 0 || perms[0] is string);
+    }
+
+    function hasGarageMemberPermission(garageId, perm) {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/garages/$(garageId)/members/$(request.auth.uid)) &&
+             get(/databases/$(database)/documents/garages/$(garageId)/members/$(request.auth.uid)).data.active == true &&
+             perm in get(/databases/$(database)/documents/garages/$(garageId)/members/$(request.auth.uid)).data.permissions;
+    }
+
+    function isGarageMemberRole(garageId, roleName) {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/garages/$(garageId)/members/$(request.auth.uid)) &&
+             get(/databases/$(database)/documents/garages/$(garageId)/members/$(request.auth.uid)).data.active == true &&
+             get(/databases/$(database)/documents/garages/$(garageId)/members/$(request.auth.uid)).data.role == roleName;
+    }
+
+    function isAssignedToJobCard(jobData) {
+      return isSignedIn() && (
+        ('assignedMechanicId' in jobData && jobData.assignedMechanicId == request.auth.uid) ||
+        ('leadMechanicId' in jobData && jobData.leadMechanicId == request.auth.uid) ||
+        ('assignedMechanicIds' in jobData && jobData.assignedMechanicIds is list && request.auth.uid in jobData.assignedMechanicIds) ||
+        ('assignedHelperIds' in jobData && jobData.assignedHelperIds is list && request.auth.uid in jobData.assignedHelperIds)
+      );
+    }
+
+    function isValidJobCardStatus(st) {
+      return st in [
+        'DRAFT', 'CHECKED_IN', 'INSPECTION_PENDING', 'INSPECTION_COMPLETED',
+        'ESTIMATE_PENDING', 'AWAITING_APPROVAL', 'APPROVED', 'IN_PROGRESS',
+        'PAUSED', 'WAITING_FOR_PARTS', 'ADDITIONAL_APPROVAL_REQUIRED',
+        'REPAIR_COMPLETED', 'QUALITY_CHECK', 'READY_FOR_DELIVERY', 'DELIVERED', 'CANCELLED'
+      ];
+    }
+
+    // --- Schema Validation Blueprints ---
+
+    function isValidUserProfile(data) {
+      return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+             data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 80 &&
+             data.email is string && data.email.size() >= 5 && data.email.size() <= 120 &&
+             data.mobile is string && data.mobile.size() >= 8 && data.mobile.size() <= 20 &&
+             data.role in ['ADMIN', 'OWNER', 'STAFF', 'MECHANIC', 'HELPER'] &&
+             isValidId(data.garageId) &&
+             data.active is bool &&
+             data.emailVerified is bool &&
+             (!('adminNotes' in data) || (data.adminNotes is string && data.adminNotes.size() <= 500)) &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidGarage(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.garageName is string && data.garageName.size() >= 2 && data.garageName.size() <= 100 &&
+             data.garageType in ['CAR', 'BIKE', 'BOTH', 'OTHER'] &&
+             data.contactNumber is string && data.contactNumber.size() >= 8 && data.contactNumber.size() <= 20 &&
+             data.address is string && data.address.size() >= 5 && data.address.size() <= 240 &&
+             data.city is string && data.city.size() >= 2 && data.city.size() <= 80 &&
+             data.state is string && data.state.size() >= 2 && data.state.size() <= 80 &&
+             data.pinCode is string && data.pinCode.size() >= 4 && data.pinCode.size() <= 12 &&
+             data.registrationStatus in ['PENDING', 'ACTIVE', 'REJECTED', 'SUSPENDED'] &&
+             (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 300)) &&
+             (!('adminNotes' in data) || (data.adminNotes is string && data.adminNotes.size() <= 500)) &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidGarageMember(data) {
+      return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+             data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 80 &&
+             data.email is string && data.email.size() >= 5 && data.email.size() <= 120 &&
+             data.role in ['OWNER', 'STAFF', 'MECHANIC', 'HELPER'] &&
+             data.designation is string && data.designation.size() <= 60 &&
+             data.specialization is string && data.specialization.size() <= 60 &&
+             data.active is bool &&
+             isValidPermissionList(data.permissions) &&
+             data.joinedAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidPermissionLog(data) {
+      return data.changedBy is string && data.changedBy.size() >= 1 && data.changedBy.size() <= 128 &&
+             data.targetUserId is string && data.targetUserId.size() >= 1 && data.targetUserId.size() <= 128 &&
+             data.targetName is string && data.targetName.size() >= 1 && data.targetName.size() <= 80 &&
+             isValidPermissionList(data.previousPermissions) &&
+             isValidPermissionList(data.updatedPermissions) &&
+             data.reason is string && data.reason.size() <= 200 &&
+             data.createdAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128 &&
+             data.garageId is string && data.garageId.size() <= 128 &&
+             data.action is string && data.action.size() >= 2 && data.action.size() <= 60 &&
+             data.targetType is string && data.targetType.size() >= 2 && data.targetType.size() <= 40 &&
+             data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128 &&
+             data.summary is string && data.summary.size() >= 2 && data.summary.size() <= 240 &&
+             data.createdAt is timestamp;
+    }
+
+    function isValidInvitation(data) {
+      return isValidId(data.garageId) &&
+             data.invitedBy is string && data.invitedBy.size() >= 1 && data.invitedBy.size() <= 128 &&
+             data.invitedContact is string && data.invitedContact.size() >= 5 && data.invitedContact.size() <= 120 &&
+             data.assignedRole in ['STAFF', 'MECHANIC', 'HELPER'] &&
+             data.invitationStatus in ['PENDING', 'ACCEPTED', 'REVOKED', 'EXPIRED'] &&
+             data.createdAt is timestamp &&
+             data.expiresAt is timestamp;
+    }
+
+    function isValidPlatformSettings(data) {
+      return data.platformName is string && data.platformName.size() >= 2 && data.platformName.size() <= 60 &&
+             data.supportEmail is string && data.supportEmail.size() <= 120 &&
+             data.supportPhone is string && data.supportPhone.size() <= 30 &&
+             data.defaultPlanName is string && data.defaultPlanName.size() >= 2 && data.defaultPlanName.size() <= 60 &&
+             data.defaultTrialDays is number && data.defaultTrialDays >= 0 && data.defaultTrialDays <= 365 &&
+             data.notificationsEnabled is bool &&
+             data.maintenanceMode is bool &&
+             data.termsUrl is string && data.termsUrl.size() <= 240 &&
+             data.privacyUrl is string && data.privacyUrl.size() <= 240 &&
+             data.policyNote is string && data.policyNote.size() <= 500 &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidSubscriptionPlan(data) {
+      return data.planName is string && data.planName.size() >= 2 && data.planName.size() <= 60 &&
+             data.monthlyPrice is number && data.monthlyPrice >= 0 &&
+             data.yearlyPrice is number && data.yearlyPrice >= 0 &&
+             data.currency is string && data.currency.size() >= 3 && data.currency.size() <= 6 &&
+             data.trialDays is number && data.trialDays >= 0 && data.trialDays <= 365 &&
+             data.maxBranches is number && data.maxBranches >= 1 &&
+             data.maxStaff is number && data.maxStaff >= 0 &&
+             data.maxMechanics is number && data.maxMechanics >= 0 &&
+             data.maxHelpers is number && data.maxHelpers >= 0 &&
+             data.storageLimitMb is number && data.storageLimitMb >= 0 &&
+             data.features is list && data.features.size() <= 30 &&
+             data.active is bool &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidSubscription(data) {
+      return isValidId(data.garageId) &&
+             data.garageName is string && data.garageName.size() >= 2 && data.garageName.size() <= 100 &&
+             data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.planId is string && data.planId.size() <= 128 &&
+             data.planName is string && data.planName.size() >= 2 && data.planName.size() <= 60 &&
+             data.billingCycle in ['MONTHLY', 'YEARLY'] &&
+             data.status in ['ACTIVE', 'TRIAL', 'EXPIRED', 'CANCELLED', 'PAYMENT_PENDING', 'SUSPENDED'] &&
+             data.paymentStatus in ['SUCCEEDED', 'PENDING', 'FAILED', 'REFUNDED'] &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidSupportTicket(data) {
+      return data.garageId is string && data.garageId.size() <= 128 &&
+             data.garageName is string && data.garageName.size() <= 100 &&
+             data.submittedByUid is string && data.submittedByUid.size() >= 1 && data.submittedByUid.size() <= 128 &&
+             data.submittedByName is string && data.submittedByName.size() >= 1 && data.submittedByName.size() <= 80 &&
+             data.submittedByRole in ['ADMIN', 'OWNER', 'STAFF', 'MECHANIC', 'HELPER'] &&
+             data.subject is string && data.subject.size() >= 3 && data.subject.size() <= 120 &&
+             data.message is string && data.message.size() >= 5 && data.message.size() <= 1500 &&
+             data.priority in ['LOW', 'MEDIUM', 'HIGH', 'URGENT'] &&
+             data.status in ['OPEN', 'IN_PROGRESS', 'WAITING_FOR_RESPONSE', 'RESOLVED', 'CLOSED'] &&
+             data.assignedTo is string && data.assignedTo.size() <= 80 &&
+             data.internalNotes is string && data.internalNotes.size() <= 500 &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidAnnouncement(data) {
+      return data.title is string && data.title.size() >= 3 && data.title.size() <= 120 &&
+             data.message is string && data.message.size() >= 5 && data.message.size() <= 1500 &&
+             data.type in ['GENERAL', 'MAINTENANCE', 'NEW_FEATURE', 'SUBSCRIPTION_REMINDER', 'SYSTEM_NOTICE'] &&
+             data.targetAudience in ['ALL_GARAGES', 'ACTIVE_GARAGES', 'TRIAL_USERS', 'EXPIRING_SUBSCRIPTIONS', 'SELECTED_PLAN'] &&
+             data.targetPlanName is string && data.targetPlanName.size() <= 60 &&
+             data.deliveryMode in ['IMMEDIATE', 'SCHEDULED'] &&
+             data.deliveryStatus == 'QUEUED_FOR_BACKEND' &&
+             data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+             data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // Allow verified Platform Admin to query all garage members via collectionGroup('members')
+    match /{path=**}/members/{memberUid} {
+      allow list: if isAdmin();
+    }
+
+    match /admins/{adminUid} {
+      allow get: if isSignedIn() && isValidId(adminUid) && request.auth.uid == adminUid;
+      allow list, create, update, delete: if false;
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isSignedIn() && (isAdmin() || resource.data.uid == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().keys().hasAll([
+                         'uid', 'fullName', 'email', 'mobile', 'role',
+                         'garageId', 'active', 'emailVerified', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'uid', 'fullName', 'email', 'mobile', 'role',
+                         'garageId', 'active', 'emailVerified', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().uid == request.auth.uid &&
+                       incoming().active == true &&
+                       isValidTimestampPastOrNow(incoming().createdAt) &&
+                       isValidTimestampPastOrNow(incoming().updatedAt) &&
+                       (
+                         (incoming().role == 'OWNER' &&
+                          existsAfter(/databases/$(database)/documents/garages/$(incoming().garageId))) ||
+                         (isAdmin() && incoming().role == 'ADMIN')
+                       );
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().uid == existing().uid &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidTimestampPastOrNow(incoming().updatedAt) &&
+                       (
+                         // Admin can suspend/activate or add notes without changing ownership/role/garageId
+                         (
+                           isAdmin() &&
+                           incoming().role == existing().role &&
+                           incoming().garageId == existing().garageId &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'active', 'adminNotes', 'updatedAt'
+                           ])
+                         ) ||
+                         (
+                           request.auth.uid == userId &&
+                           incoming().role == existing().role &&
+                           incoming().garageId == existing().garageId &&
+                           incoming().active == existing().active &&
+                           incoming().email == existing().email &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'fullName', 'mobile', 'emailVerified', 'updatedAt'
+                           ])
+                         )
+                       );
+
+      // Preserve business records: do not allow casual deletes from client
+      allow delete: if false;
+    }
+
+    match /garages/{garageId} {
+      allow get: if isSignedIn() && isValidId(garageId) && (isAdmin() || resource.data.ownerId == request.auth.uid);
+      allow list: if isSignedIn() && (isAdmin() || resource.data.ownerId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(garageId) &&
+                       incoming().keys().hasAll([
+                         'ownerId', 'garageName', 'garageType', 'contactNumber',
+                         'address', 'city', 'state', 'pinCode',
+                         'registrationStatus', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'ownerId', 'garageName', 'garageType', 'contactNumber',
+                         'address', 'city', 'state', 'pinCode',
+                         'registrationStatus', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidGarage(incoming()) &&
+                       incoming().ownerId == request.auth.uid &&
+                       isValidTimestampPastOrNow(incoming().createdAt) &&
+                       isValidTimestampPastOrNow(incoming().updatedAt) &&
+                       (incoming().registrationStatus == 'PENDING' || isAdmin());
+
+      allow update: if isSignedIn() &&
+                       isValidId(garageId) &&
+                       isValidGarage(incoming()) &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidTimestampPastOrNow(incoming().updatedAt) &&
+                       (
+                         (
+                           isAdmin() &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'registrationStatus', 'rejectionReason', 'adminNotes', 'updatedAt'
+                           ])
+                         ) ||
+                         (
+                           existing().ownerId == request.auth.uid &&
+                           existing().registrationStatus != 'REJECTED' &&
+                           existing().registrationStatus != 'SUSPENDED' &&
+                           incoming().registrationStatus == existing().registrationStatus &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'garageName', 'garageType', 'contactNumber',
+                             'address', 'city', 'state', 'pinCode',
+                             'email', 'gstin', 'businessReg', 'workingDays',
+                             'openingTime', 'closingTime', 'holidayNote', 'updatedAt'
+                           ])
+                         )
+                       );
+
+      // Preserve business records: use SUSPENDED or REJECTED instead of deleting garages
+      allow delete: if false;
+
+      // --- Garage Members & RBAC Permissions ---
+      match /members/{memberUid} {
+        allow get: if isSignedIn() && isValidId(garageId) && isValidId(memberUid) &&
+                      (isAdmin() || isGarageOwner(garageId) || request.auth.uid == memberUid);
+        allow list: if isSignedIn() && isValidId(garageId) &&
+                       (isAdmin() || isGarageOwner(garageId));
+
+        allow create: if isSignedIn() &&
+                         isValidId(garageId) &&
+                         isValidId(memberUid) &&
+                         incoming().keys().hasAll([
+                           'uid', 'fullName', 'email', 'role', 'designation',
+                           'specialization', 'active', 'permissions', 'joinedAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'uid', 'fullName', 'email', 'role', 'designation',
+                           'specialization', 'active', 'permissions', 'joinedAt', 'updatedAt'
+                         ]) &&
+                         isValidGarageMember(incoming()) &&
+                         incoming().uid == memberUid &&
+                         hasNoPlatformOnlyPermissions(incoming().permissions) &&
+                         isValidTimestampPastOrNow(incoming().joinedAt) &&
+                         isValidTimestampPastOrNow(incoming().updatedAt) &&
+                         (
+                           isAdmin() ||
+                           (
+                             incoming().role == 'OWNER' &&
+                             memberUid == request.auth.uid &&
+                             existsAfter(/databases/$(database)/documents/garages/$(garageId)) &&
+                             getAfter(/databases/$(database)/documents/garages/$(garageId)).data.ownerId == request.auth.uid
+                           ) ||
+                           (
+                             isActiveGarageOwner(garageId) &&
+                             incoming().role in ['STAFF', 'MECHANIC', 'HELPER'] &&
+                             memberUid != request.auth.uid
+                           )
+                         );
+
+        allow update: if isSignedIn() &&
+                         isValidId(garageId) &&
+                         isValidId(memberUid) &&
+                         isValidGarageMember(incoming()) &&
+                         incoming().uid == existing().uid &&
+                         incoming().joinedAt == existing().joinedAt &&
+                         isValidTimestampPastOrNow(incoming().updatedAt) &&
+                         hasNoPlatformOnlyPermissions(incoming().permissions) &&
+                         (
+                           // Admin may suspend/activate platform access without casually altering garage RBAC permissions
+                           (
+                             isAdmin() &&
+                             incoming().role == existing().role &&
+                             incoming().permissions == existing().permissions &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['active', 'updatedAt'])
+                           ) ||
+                           (
+                             isActiveGarageOwner(garageId) &&
+                             memberUid != request.auth.uid &&
+                             existing().role in ['STAFF', 'MECHANIC', 'HELPER'] &&
+                             incoming().role == existing().role &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'fullName', 'designation', 'specialization',
+                               'active', 'permissions', 'updatedAt'
+                             ])
+                           )
+                         );
+
+        allow delete: if isSignedIn() && isValidId(garageId) && isValidId(memberUid) &&
+                         (isActiveGarageOwner(garageId) && memberUid != request.auth.uid);
+      }
+
+      // --- Append-Only Permission Change Logs ---
+      match /permissionLogs/{logId} {
+        allow get: if isSignedIn() && isValidId(garageId) && isValidId(logId) &&
+                      (isAdmin() || isGarageOwner(garageId));
+        allow list: if isSignedIn() && isValidId(garageId) &&
+                       (isAdmin() || isGarageOwner(garageId));
+
+        allow create: if isSignedIn() &&
+                         isValidId(garageId) &&
+                         isValidId(logId) &&
+                         incoming().keys().hasAll([
+                           'changedBy', 'targetUserId', 'targetName',
+                           'previousPermissions', 'updatedPermissions', 'reason', 'createdAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'changedBy', 'targetUserId', 'targetName',
+                           'previousPermissions', 'updatedPermissions', 'reason', 'createdAt'
+                         ]) &&
+                         isValidPermissionLog(incoming()) &&
+                         incoming().changedBy == request.auth.uid &&
+                         isValidTimestampPastOrNow(incoming().createdAt) &&
+                         isActiveGarageOwner(garageId);
+
+        allow update, delete: if false;
+      }
+
+      // --- Prompt 05: Owner Garage Branches ---
+      match /branches/{branchId} {
+        allow get, list: if isSignedIn() && isValidId(garageId) && (isAdmin() || isGarageOwner(garageId));
+        allow create, update: if isSignedIn() && isValidId(garageId) && isValidId(branchId) &&
+                                 isActiveGarageOwner(garageId) &&
+                                 incoming().name is string && incoming().name.size() >= 2 && incoming().name.size() <= 80 &&
+                                 incoming().active is bool &&
+                                 isValidTimestampPastOrNow(incoming().updatedAt);
+        allow delete: if false;
+      }
+
+      // --- Prompt 05 & 06: Centralized Customers (RBAC + Soft Archive + Subcollections) ---
+      match /customers/{customerId} {
+        allow get, list: if isSignedIn() && isValidId(garageId) &&
+                            (isAdmin() || isGarageOwner(garageId) || hasGarageMemberPermission(garageId, 'customer.view'));
+        allow create: if isSignedIn() && isValidId(garageId) && isValidId(customerId) &&
+                         (isActiveGarageOwner(garageId) || hasGarageMemberPermission(garageId, 'customer.create')) &&
+                         incoming().fullName is string && incoming().fullName.size() >= 2 && incoming().fullName.size() <= 80 &&
+                         incoming().phone is string && incoming().phone.size() >= 7 && incoming().phone.size() <= 20 &&
+                         (!('customerStatus' in incoming()) || incoming().customerStatus in ['ACTIVE', 'ARCHIVED']) &&
+                         isValidTimestampPastOrNow(incoming().updatedAt);
+        allow update: if isSignedIn() && isValidId(garageId) && isValidId(customerId) &&
+                         (
+                           isActiveGarageOwner(garageId) ||
+                           hasGarageMemberPermission(garageId, 'customer.update') ||
+                           (hasGarageMemberPermission(garageId, 'customer.delete') &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['customerStatus', 'updatedAt']))
+                         ) &&
+                         incoming().fullName is string && incoming().fullName.size() >= 2 && incoming().fullName.size() <= 80 &&
+                         incoming().phone is string && incoming().phone.size() >= 7 && incoming().phone.size() <= 20 &&
+                         (!('customerStatus' in incoming()) || incoming().customerStatus in ['ACTIVE', 'ARCHIVED']) &&
+                         isValidTimestampPastOrNow(incoming().updatedAt);
+        // Preserve customer & service records: enforce archival/soft deletion instead of hard deletes
+        allow delete: if false;
+
+        match /notes/{noteId} {
+          allow get, list: if isSignedIn() && isValidId(garageId) && isValidId(customerId) &&
+                              (isAdmin() || isGarageOwner(garageId) || hasGarageMemberPermission(garageId, 'customer.view'));
+          allow create, update: if isSignedIn() && isValidId(garageId) && isValidId(customerId) && isValidId(noteId) &&
+                                   (isActiveGarageOwner(garageId) || hasGarageMemberPermission(garageId, 'customer.notes.manage')) &&
+                                   incoming().content is string && incoming().content.size() >= 2 && incoming().content.size() <= 1000 &&
+                                   isValidTimestampPastOrNow(incoming().updatedAt);
+          allow delete: if false;
+        }
+
+        match /followUps/{followUpId} {
+          allow get, list: if isSignedIn() && isValidId(garageId) && isValidId(customerId) &&
+                              (isAdmin() || isGarageOwner(garageId) || hasGarageMemberPermission(garageId, 'customer.view'));
+          allow create, update: if isSignedIn() && isValidId(garageId) && isValidId(customerId) && isValidId(followUpId) &&
+                                   (isActiveGarageOwner(garageId) || hasGarageMemberPermission(garageId, 'customer.notes.manage')) &&
+                                   incoming().title is string && incoming().title.size() >= 2 && incoming().title.size() <= 160 &&
+                                   incoming().completed is bool &&
+                                   isValidTimestampPastOrNow(incoming().updatedAt);
+          allow delete: if false;
+        }
+
+        match /communicationLogs/{logId} {
+          allow get, list: if isSignedIn() && isValidId(garageId) && isValidId(customerId) &&
+                              (isAdmin() || isGarageOwner(garageId) || hasGarageMemberPermission(garageId, 'customer.view'));
+          allow create: if isSignedIn() && isValidId(garageId) && isValidId(customerId) && isValidId(logId) &&
+                           (isActiveGarageOwner(garageId) || hasGarageMemberPermission(garageId, 'customer.communication')) &&
+                           incoming().channel in ['CALL', 'WHATSAPP', 'SMS', 'EMAIL'] &&
+                           incoming().deliveryState in ['OPENED_IN_APP', 'QUEUED_FOR_BACKEND'] &&
+                           incoming().actorUid == request.auth.uid &&
+                           isValidTimestampPastOrNow(incoming().createdAt);
+          allow update, delete: if false;
+        }
+      }
+
+      // --- Prompt 05 & 07: Centralized Vehicles (RBAC + Soft Archive + Subcollections) ---
+      match /vehicles/{vehicleId} {
+        allow get, list: if isSignedIn() && isValidId(garageId) &&
+                            (isAdmin() || isGarageOwner(garageId) || hasGarageMemberPermission(garageId, 'vehicle.view'));
+        allow create: if isSignedIn() && isValidId(garageId) && isValidId(vehicleId) &&
+                         (isActiveGarageOwner(garageId) || hasGarageMemberPermission(garageId, 'vehicle.create')) &&
+                         incoming().regNumber is string && incoming().regNumber.size() >= 3 && incoming().regNumber.size() <= 30 &&
+                         incoming().makeModel is string && incoming().makeModel.size() >= 2 && incoming().makeModel.size() <= 80 &&
+                         (!('vehicleStatus' in incoming()) || incoming().vehicleStatus in ['ACTIVE', 'ARCHIVED']) &&
+                         isValidTimestampPastOrNow(incoming().updatedAt);
+        allow update: if isSignedIn() && isValidId(garageId) && isValidId(vehicleId) &&
+                         (
+                           isActiveGarageOwner(garageId) ||
+                           hasGarageMemberPermission(garageId, 'vehicle.update') ||
+                           (hasGarageMemberPermission(garageId, 'vehicle.archive') &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['vehicleStatus', 'updatedAt'])) ||
+                           (hasGarageMemberPermission(garageId, 'vehicle.photos.upload') &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['photoReferences', 'updatedAt']))
+                         ) &&
+                         incoming().regNumber is string && incoming().regNumber.size() >= 3 && incoming().regNumber.size() <= 30 &&
+                         incoming().makeModel is string && incoming().makeModel.size() >= 2 && incoming().makeModel.size() <= 80 &&
+                         (!('vehicleStatus' in incoming()) || incoming().vehicleStatus in ['ACTIVE', 'ARCHIVED']) &&
+                         isValidTimestampPastOrNow(incoming().updatedAt);
+        // Preserve vehicle & service history records: enforce soft archive instead of hard deletes
+        allow delete: if false;
+
+        match /vehicleInspections/{inspectionId} {
+          allow get, list: if isSignedIn() && isValidId(garageId) && isValidId(vehicleId) &&
+                              (isAdmin() || isGarageOwner(garageId) || hasGarageMemberPermission(garageId, 'vehicle.history.view') || hasGarageMemberPermission(garageId, 'vehicle.view'));
+          allow create: if isSignedIn() && isValidId(garageId) && isValidId(vehicleId) && isValidId(inspectionId) &&
+                           (isActiveGarageOwner(garageId) || hasGarageMemberPermission(garageId, 'vehicle.inspection')) &&
+                           incoming().vehicleId == vehicleId &&
+                           incoming().odometerReading is number && incoming().odometerReading >= 0 &&
+                           incoming().inspectedByUid == request.auth.uid &&
+                           isValidTimestampPastOrNow(incoming().createdAt);
+          // Never overwrite or delete previous inspection records
+          allow update, delete: if false;
+        }
+
+        match /vehicleOdometerHistory/{entryId} {
+          allow get, list: if isSignedIn() && isValidId(garageId) && isValidId(vehicleId) &&
+                              (isAdmin() || isGarageOwner(garageId) || hasGarageMemberPermission(garageId, 'vehicle.history.view') || hasGarageMemberPermission(garageId, 'vehicle.view'));
+          allow create: if isSignedIn() && isValidId(garageId) && isValidId(vehicleId) && isValidId(entryId) &&
+                           (isActiveGarageOwner(garageId) || hasGarageMemberPermission(garageId, 'vehicle.update') || hasGarageMemberPermission(garageId, 'vehicle.checkin')) &&
+                           incoming().vehicleId == vehicleId &&
+                           incoming().readingKm is number && incoming().readingKm >= 0 &&
+                           incoming().recordedByUid == request.auth.uid &&
+                           isValidTimestampPastOrNow(incoming().createdAt);
+          // Append-only odometer history (never silently overwrite an earlier reading)
+          allow update, delete: if false;
+        }
+
+        match /vehicleReminders/{reminderId} {
+          allow get, list: if isSignedIn() && isValidId(garageId) && isValidId(vehicleId) &&
+                              (isAdmin() || isGarageOwner(garageId) || hasGarageMemberPermission(garageId, 'vehicle.view'));
+          allow create, update: if isSignedIn() && isValidId(garageId) && isValidId(vehicleId) && isValidId(reminderId) &&
+                                   (isActiveGarageOwner(garageId) || hasGarageMemberPermission(garageId, 'vehicle.reminders.manage')) &&
+                                   incoming().title is string && incoming().title.size() >= 2 && incoming().title.size() <= 160 &&
+                                   incoming().completed is bool &&
+                                   isValidTimestampPastOrNow(incoming().updatedAt);
+          allow delete: if false;
+        }
+      }
+
+      // --- Prompt 07: Vehicle Check-In Workflow ---
+      match /vehicleCheckIns/{checkInId} {
+        allow get, list: if isSignedIn() && isValidId(garageId) &&
+                            (isAdmin() || isGarageOwner(garageId) || hasGarageMemberPermission(garageId, 'vehicle.view'));
+        allow create: if isSignedIn() && isValidId(garageId) && isValidId(checkInId) &&
+                         (isActiveGarageOwner(garageId) || hasGarageMemberPermission(garageId, 'vehicle.checkin')) &&
+                         incoming().vehicleReg is string && incoming().vehicleReg.size() >= 3 && incoming().vehicleReg.size() <= 30 &&
+                         incoming().status in [
+                           'ARRIVED', 'REGISTRATION_PENDING', 'INSPECTION_PENDING', 'JOB_CARD_PENDING',
+                           'CHECKED_IN', 'SERVICE_IN_PROGRESS', 'READY_FOR_DELIVERY', 'DELIVERED', 'CANCELLED'
+                         ] &&
+                         incoming().createdBy == request.auth.uid &&
+                         isValidTimestampPastOrNow(incoming().updatedAt);
+        allow update: if isSignedIn() && isValidId(garageId) && isValidId(checkInId) &&
+                         (isActiveGarageOwner(garageId) || hasGarageMemberPermission(garageId, 'vehicle.checkin') || hasGarageMemberPermission(garageId, 'vehicle.update')) &&
+                         incoming().status in [
+                           'ARRIVED', 'REGISTRATION_PENDING', 'INSPECTION_PENDING', 'JOB_CARD_PENDING',
+                           'CHECKED_IN', 'SERVICE_IN_PROGRESS', 'READY_FOR_DELIVERY', 'DELIVERED', 'CANCELLED'
+                         ] &&
+                         isValidTimestampPastOrNow(incoming().updatedAt);
+        allow delete: if false;
+      }
+
+      // --- Prompt 08: Atomic Garage-Year Sequence Counters (e.g. GF-2026-000001) ---
+      match /counters/{counterId} {
+        allow get: if isSignedIn() && isValidId(garageId) && isValidId(counterId) &&
+                      (isAdmin() || isActiveGarageOwner(garageId) || hasGarageMemberPermission(garageId, 'jobcard.create'));
+        allow list: if false;
+        allow create: if isSignedIn() && isValidId(garageId) && isValidId(counterId) &&
+                         (isActiveGarageOwner(garageId) || hasGarageMemberPermission(garageId, 'jobcard.create')) &&
+                         incoming().sequence is int && incoming().sequence >= 1 &&
+                         isValidTimestampPastOrNow(incoming().updatedAt);
+        allow update: if isSignedIn() && isValidId(garageId) && isValidId(counterId) &&
+                         (isActiveGarageOwner(garageId) || hasGarageMemberPermission(garageId, 'jobcard.create')) &&
+                         incoming().sequence is int &&
+                         incoming().sequence == existing().sequence + 1 &&
+                         isValidTimestampPastOrNow(incoming().updatedAt);
+        allow delete: if false;
+      }
+
+      // --- Prompt 08: Centralized Job Cards & Lifecycle Subcollections ---
+      match /jobCards/{jobId} {
+        allow get, list: if isSignedIn() && isValidId(garageId) && (
+                              isAdmin() ||
+                              isGarageOwner(garageId) ||
+                              (isGarageMemberRole(garageId, 'STAFF') && hasGarageMemberPermission(garageId, 'jobcard.view')) ||
+                              ((isGarageMemberRole(garageId, 'MECHANIC') || isGarageMemberRole(garageId, 'HELPER')) &&
+                               hasGarageMemberPermission(garageId, 'jobcard.view') &&
+                               isAssignedToJobCard(resource.data))
+                            );
+        allow create: if isSignedIn() && isValidId(garageId) && isValidId(jobId) &&
+                         (isActiveGarageOwner(garageId) || hasGarageMemberPermission(garageId, 'jobcard.create')) &&
+                         isValidJobCardStatus(incoming().status) &&
+                         incoming().estimatedTotal is number && incoming().estimatedTotal >= 0 &&
+                         isValidTimestampPastOrNow(incoming().updatedAt);
+        allow update: if isSignedIn() && isValidId(garageId) && isValidId(jobId) &&
+                         isValidJobCardStatus(incoming().status) &&
+                         incoming().estimatedTotal is number && incoming().estimatedTotal >= 0 &&
+                         isValidTimestampPastOrNow(incoming().updatedAt) &&
+                         (
+                           isActiveGarageOwner(garageId) ||
+                           (
+                             (hasGarageMemberPermission(garageId, 'jobcard.update') ||
+                              hasGarageMemberPermission(garageId, 'jobcard.status.update') ||
+                              hasGarageMemberPermission(garageId, 'jobcard.assign') ||
+                              hasGarageMemberPermission(garageId, 'jobcard.estimate.create') ||
+                              hasGarageMemberPermission(garageId, 'jobcard.estimate.approve') ||
+                              hasGarageMemberPermission(garageId, 'jobcard.quality_check') ||
+                              hasGarageMemberPermission(garageId, 'jobcard.cancel') ||
+                              hasGarageMemberPermission(garageId, 'jobcard.complete')) &&
+                             // Sensitive transitions require explicit permission
+                             (incoming().status != 'CANCELLED' || hasGarageMemberPermission(garageId, 'jobcard.cancel')) &&
+                             (!incoming().diff(existing()).affectedKeys().hasAny(['approvedAmount', 'estimateApprovalStatus', 'additionalWorkApproved']) ||
+                               hasGarageMemberPermission(garageId, 'jobcard.estimate.approve')) &&
+                             (!incoming().diff(existing()).affectedKeys().hasAny(['qualityCheckPassed']) ||
+                               hasGarageMemberPermission(garageId, 'jobcard.quality_check'))
+                           )
+                         );
+        // Never hard-delete job cards; use CANCELLED status with reason
+        allow delete: if false;
+
+        match /inspections/{inspectionId} {
+          allow get, list: if isSignedIn() && isValidId(garageId) && isValidId(jobId) &&
+                              (isAdmin() || isGarageOwner(garageId) || hasGarageMemberPermission(garageId, 'jobcard.view'));
+          allow create: if isSignedIn() && isValidId(garageId) && isValidId(jobId) && isValidId(inspectionId) &&
+                           (isActiveGarageOwner(garageId) || hasGarageMemberPermission(garageId, 'jobcard.inspect')) &&
+                           incoming().jobCardId == jobId &&
+                           incoming().inspectedByUid == request.auth.uid &&
+                           isValidTimestampPastOrNow(incoming().createdAt);
+          // Append-only inspection records
+          allow update, delete: if false;
+        }
+
+        match /estimates/{estimateId} {
+          allow get, list: if isSignedIn() && isValidId(garageId) && isValidId(jobId) &&
+                              (isAdmin() || isGarageOwner(garageId) || hasGarageMemberPermission(garageId, 'jobcard.estimate.create') || hasGarageMemberPermission(garageId, 'invoice.view'));
+          allow create: if isSignedIn() && isValidId(garageId) && isValidId(jobId) && isValidId(estimateId) &&
+                           (isActiveGarageOwner(garageId) || hasGarageMemberPermission(garageId, 'jobcard.estimate.create')) &&
+                           incoming().jobCardId == jobId &&
+                           incoming().revisionNumber is number && incoming().revisionNumber >= 1 &&
+                           incoming().grandTotal is number && incoming().grandTotal >= 0 &&
+                           incoming().createdByUid == request.auth.uid &&
+                           isValidTimestampPastOrNow(incoming().createdAt);
+          // Never silently overwrite previously saved/shared estimate revisions
+          allow update, delete: if false;
+        }
+
+        match /approvalRecords/{approvalId} {
+          allow get, list: if isSignedIn() && isValidId(garageId) && isValidId(jobId) &&
+                              (isAdmin() || isGarageOwner(garageId) || hasGarageMemberPermission(garageId, 'jobcard.view'));
+          allow create: if isSignedIn() && isValidId(garageId) && isValidId(jobId) && isValidId(approvalId) &&
+                           (isActiveGarageOwner(garageId) || hasGarageMemberPermission(garageId, 'jobcard.estimate.approve')) &&
+                           incoming().jobCardId == jobId &&
+                           incoming().decision in ['APPROVED', 'REJECTED', 'REVISION_REQUESTED'] &&
+                           incoming().recordedByUid == request.auth.uid &&
+                           isValidTimestampPastOrNow(incoming().createdAt);
+          // Immutable approval audit trail
+          allow update, delete: if false;
+        }
+
+        match /repairTasks/{taskId} {
+          allow get, list: if isSignedIn() && isValidId(garageId) && isValidId(jobId) &&
+                              (isAdmin() || isGarageOwner(garageId) || hasGarageMemberPermission(garageId, 'jobcard.view'));
+          allow create, update: if isSignedIn() && isValidId(garageId) && isValidId(jobId) && isValidId(taskId) &&
+                                   (isActiveGarageOwner(garageId) ||
+                                    hasGarageMemberPermission(garageId, 'jobcard.update') ||
+                                    hasGarageMemberPermission(garageId, 'jobcard.assign') ||
+                                    hasGarageMemberPermission(garageId, 'jobcard.complete')) &&
+                                   incoming().jobCardId == jobId &&
+                                   isValidTimestampPastOrNow(incoming().updatedAt);
+          allow delete: if false;
+        }
+
+        match /jobStatusHistory/{entryId} {
+          allow get, list: if isSignedIn() && isValidId(garageId) && isValidId(jobId) &&
+                              (isAdmin() || isGarageOwner(garageId) || hasGarageMemberPermission(garageId, 'jobcard.view'));
+          allow create: if isSignedIn() && isValidId(garageId) && isValidId(jobId) && isValidId(entryId) &&
+                           (isActiveGarageOwner(garageId) ||
+                            hasGarageMemberPermission(garageId, 'jobcard.create') ||
+                            hasGarageMemberPermission(garageId, 'jobcard.status.update') ||
+                            hasGarageMemberPermission(garageId, 'jobcard.quality_check') ||
+                            hasGarageMemberPermission(garageId, 'jobcard.cancel')) &&
+                           incoming().jobCardId == jobId &&
+                           isValidJobCardStatus(incoming().toStatus) &&
+                           incoming().changedByUid == request.auth.uid &&
+                           isValidTimestampPastOrNow(incoming().createdAt);
+          allow update, delete: if false;
+        }
+
+        match /partRequests/{reqId} {
+          allow get, list: if isSignedIn() && isValidId(garageId) && isValidId(jobId) &&
+                              (isAdmin() || isGarageOwner(garageId) || hasGarageMemberPermission(garageId, 'jobcard.view') || hasGarageMemberPermission(garageId, 'inventory.view'));
+          allow create: if isSignedIn() && isValidId(garageId) && isValidId(jobId) && isValidId(reqId) &&
+                           (isActiveGarageOwner(garageId) || hasGarageMemberPermission(garageId, 'jobcard.update') || hasGarageMemberPermission(garageId, 'inventory.manage')) &&
+                           incoming().jobCardId == jobId &&
+                           incoming().requestedQty is number && incoming().requestedQty >= 1 &&
+                           incoming().status == 'PENDING' &&
+                           incoming().requestedByUid == request.auth.uid &&
+                           isValidTimestampPastOrNow(incoming().updatedAt);
+          allow update: if isSignedIn() && isValidId(garageId) && isValidId(jobId) && isValidId(reqId) &&
+                           incoming().status in ['PENDING', 'APPROVED', 'REJECTED', 'ISSUED', 'RETURNED'] &&
+                           isValidTimestampPastOrNow(incoming().updatedAt) &&
+                           (
+                             isActiveGarageOwner(garageId) ||
+                             hasGarageMemberPermission(garageId, 'inventory.manage') ||
+                             (hasGarageMemberPermission(garageId, 'jobcard.update') &&
+                              incoming().diff(existing()).affectedKeys().hasOnly(['usedQty', 'notes', 'updatedAt']))
+                           );
+          allow delete: if false;
+        }
+
+        match /qualityChecks/{qcId} {
+          allow get, list: if isSignedIn() && isValidId(garageId) && isValidId(jobId) &&
+                              (isAdmin() || isGarageOwner(garageId) || hasGarageMemberPermission(garageId, 'jobcard.view'));
+          allow create: if isSignedIn() && isValidId(garageId) && isValidId(jobId) && isValidId(qcId) &&
+                           (isActiveGarageOwner(garageId) || hasGarageMemberPermission(garageId, 'jobcard.quality_check')) &&
+                           incoming().jobCardId == jobId &&
+                           incoming().passed is bool &&
+                           incoming().checkedByUid == request.auth.uid &&
+                           isValidTimestampPastOrNow(incoming().createdAt);
+          allow update, delete: if false;
+        }
+      }
+
+      match /parts/{partId} {
+        allow get, list: if isSignedIn() && isValidId(garageId) &&
+                            (isAdmin() || isGarageOwner(garageId) || hasGarageMemberPermission(garageId, 'inventory.view'));
+        allow create, update: if isSignedIn() && isValidId(garageId) && isValidId(partId) &&
+                                 (isActiveGarageOwner(garageId) || hasGarageMemberPermission(garageId, 'inventory.manage')) &&
+                                 incoming().partName is string && incoming().partName.size() >= 2 && incoming().partName.size() <= 100 &&
+                                 incoming().quantity is number && incoming().quantity >= 0 &&
+                                 incoming().unitCost is number && incoming().unitCost >= 0 &&
+                                 isValidTimestampPastOrNow(incoming().updatedAt);
+        allow delete: if false;
+      }
+
+      match /invoices/{invoiceId} {
+        allow get, list: if isSignedIn() && isValidId(garageId) &&
+                            (isAdmin() || isGarageOwner(garageId) || hasGarageMemberPermission(garageId, 'invoice.view'));
+        allow create, update: if isSignedIn() && isValidId(garageId) && isValidId(invoiceId) &&
+                                 isActiveGarageOwner(garageId) &&
+                                 incoming().grandTotal is number && incoming().grandTotal >= 0 &&
+                                 incoming().collectedAmount is number && incoming().collectedAmount >= 0 &&
+                                 incoming().collectedAmount <= incoming().grandTotal &&
+                                 incoming().paymentStatus in ['PAID', 'PARTIAL', 'UNPAID'] &&
+                                 isValidTimestampPastOrNow(incoming().updatedAt);
+        allow delete: if false;
+      }
+
+      match /expenses/{expenseId} {
+        allow get, list: if isSignedIn() && isValidId(garageId) && (isAdmin() || isGarageOwner(garageId));
+        allow create: if isSignedIn() && isValidId(garageId) && isValidId(expenseId) &&
+                         isActiveGarageOwner(garageId) &&
+                         incoming().amount is number && incoming().amount > 0 &&
+                         isValidTimestampPastOrNow(incoming().createdAt);
+        allow update, delete: if false;
+      }
+
+      match /notifications/{notifId} {
+        allow get, list: if isSignedIn() && isValidId(garageId) && (isAdmin() || isGarageOwner(garageId));
+        allow create: if isSignedIn() && isValidId(garageId) && isValidId(notifId) &&
+                         (isAdmin() || isActiveGarageOwner(garageId)) &&
+                         incoming().title is string && incoming().title.size() >= 2 &&
+                         incoming().read is bool &&
+                         isValidTimestampPastOrNow(incoming().createdAt);
+        allow update: if isSignedIn() && isValidId(garageId) && isValidId(notifId) &&
+                         isGarageOwner(garageId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+        allow delete: if false;
+      }
+
+      // --- Prompt 09: Service Categories ---
+      match /serviceCategories/{categoryId} {
+        allow get, list: if isSignedIn() && isValidId(garageId) &&
+                            (isAdmin() || isGarageOwner(garageId) ||
+                             hasGarageMemberPermission(garageId, 'service.view') ||
+                             hasGarageMemberPermission(garageId, 'jobcard.view'));
+        allow create: if isSignedIn() && isValidId(garageId) && isValidId(categoryId) &&
+                         (isActiveGarageOwner(garageId) || hasGarageMemberPermission(garageId, 'service.create')) &&
+                         incoming().garageId == garageId &&
+                         incoming().name is string && incoming().name.size() >= 2 && incoming().name.size() <= 60 &&
+                         incoming().active is bool &&
+                         incoming().archived is bool &&
+                         isValidTimestampPastOrNow(incoming().updatedAt);
+        allow update: if isSignedIn() && isValidId(garageId) && isValidId(categoryId) &&
+                         incoming().name is string && incoming().name.size() >= 2 && incoming().name.size() <= 60 &&
+                         incoming().active is bool &&
+                         incoming().archived is bool &&
+                         isValidTimestampPastOrNow(incoming().updatedAt) &&
+                         (isActiveGarageOwner(garageId) ||
+                          (hasGarageMemberPermission(garageId, 'service.edit') &&
+                           incoming().archived == existing().archived) ||
+                          (hasGarageMemberPermission(garageId, 'service.archive') &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['active', 'archived', 'updatedBy', 'updatedAt'])));
+        allow delete: if isSignedIn() && isValidId(garageId) && isValidId(categoryId) &&
+                         (isActiveGarageOwner(garageId) || hasGarageMemberPermission(garageId, 'service.archive'));
+      }
+
+      // --- Prompt 09: Atomic Unique Service Code Index ---
+      match /serviceCodeIndex/{codeKey} {
+        allow get: if isSignedIn() && isValidId(garageId) && isValidId(codeKey) &&
+                      (isAdmin() || isGarageOwner(garageId) ||
+                       hasGarageMemberPermission(garageId, 'service.view') ||
+                       hasGarageMemberPermission(garageId, 'service.create'));
+        allow list: if false;
+        allow create: if isSignedIn() && isValidId(garageId) && isValidId(codeKey) &&
+                         (isActiveGarageOwner(garageId) || hasGarageMemberPermission(garageId, 'service.create') || hasGarageMemberPermission(garageId, 'service.edit')) &&
+                         incoming().serviceId is string && incoming().serviceId.size() >= 1 &&
+                         isValidTimestampPastOrNow(incoming().updatedAt);
+        allow update: if isSignedIn() && isValidId(garageId) && isValidId(codeKey) &&
+                         (isActiveGarageOwner(garageId) || hasGarageMemberPermission(garageId, 'service.edit')) &&
+                         incoming().serviceId == existing().serviceId &&
+                         isValidTimestampPastOrNow(incoming().updatedAt);
+        allow delete: if isSignedIn() && isValidId(garageId) && isValidId(codeKey) &&
+                         (isActiveGarageOwner(garageId) || hasGarageMemberPermission(garageId, 'service.edit'));
+      }
+
+      // --- Prompt 09: Service Catalog ---
+      match /services/{serviceId} {
+        allow get, list: if isSignedIn() && isValidId(garageId) &&
+                            (isAdmin() || isGarageOwner(garageId) ||
+                             hasGarageMemberPermission(garageId, 'service.view') ||
+                             hasGarageMemberPermission(garageId, 'jobcard.view'));
+        allow create: if isSignedIn() && isValidId(garageId) && isValidId(serviceId) &&
+                         (isActiveGarageOwner(garageId) || hasGarageMemberPermission(garageId, 'service.create')) &&
+                         incoming().garageId == garageId &&
+                         incoming().name is string && incoming().name.size() >= 2 && incoming().name.size() <= 100 &&
+                         incoming().code is string && incoming().code.size() >= 2 && incoming().code.size() <= 30 &&
+                         incoming().labourCharge is number && incoming().labourCharge >= 0 &&
+                         incoming().estimatedDurationMinutes is number && incoming().estimatedDurationMinutes >= 0 &&
+                         incoming().active is bool &&
+                         incoming().archived is bool &&
+                         isValidTimestampPastOrNow(incoming().updatedAt);
+        allow update: if isSignedIn() && isValidId(garageId) && isValidId(serviceId) &&
+                         incoming().name is string && incoming().name.size() >= 2 && incoming().name.size() <= 100 &&
+                         incoming().code is string && incoming().code.size() >= 2 && incoming().code.size() <= 30 &&
+                         incoming().labourCharge is number && incoming().labourCharge >= 0 &&
+                         incoming().estimatedDurationMinutes is number && incoming().estimatedDurationMinutes >= 0 &&
+                         incoming().active is bool &&
+                         incoming().archived is bool &&
+                         isValidTimestampPastOrNow(incoming().updatedAt) &&
+                         (
+                           isActiveGarageOwner(garageId) ||
+                           (incoming().diff(existing()).affectedKeys().hasOnly(['usageCount', 'updatedAt']) &&
+                            (hasGarageMemberPermission(garageId, 'jobcard.create') || hasGarageMemberPermission(garageId, 'jobcard.update'))) ||
+                           (hasGarageMemberPermission(garageId, 'service.price.manage') &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['labourCharge', 'lastPriceUpdatedAtMs', 'updatedBy', 'updatedByName', 'updatedAt'])) ||
+                           (hasGarageMemberPermission(garageId, 'service.archive') &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['active', 'archived', 'updatedBy', 'updatedByName', 'updatedAt'])) ||
+                           (hasGarageMemberPermission(garageId, 'service.edit') &&
+                            (!incoming().diff(existing()).affectedKeys().hasAny(['labourCharge', 'lastPriceUpdatedAtMs']) ||
+                              hasGarageMemberPermission(garageId, 'service.price.manage')) &&
+                            (!incoming().diff(existing()).affectedKeys().hasAny(['archived']) ||
+                              hasGarageMemberPermission(garageId, 'service.archive')))
+                         );
+        // Archive services instead of hard deleting historical references
+        allow delete: if false;
+      }
+
+      // --- Prompt 09: Service Packages ---
+      match /servicePackages/{packageId} {
+        allow get, list: if isSignedIn() && isValidId(garageId) &&
+                            (isAdmin() || isGarageOwner(garageId) ||
+                             hasGarageMemberPermission(garageId, 'service.view') ||
+                             hasGarageMemberPermission(garageId, 'jobcard.view'));
+        allow create: if isSignedIn() && isValidId(garageId) && isValidId(packageId) &&
+                         (isActiveGarageOwner(garageId) || hasGarageMemberPermission(garageId, 'service.create')) &&
+                         incoming().garageId == garageId &&
+                         incoming().name is string && incoming().name.size() >= 2 && incoming().name.size() <= 100 &&
+                         incoming().individualServicesTotal is number && incoming().individualServicesTotal >= 0 &&
+                         incoming().discountAmount is number && incoming().discountAmount >= 0 &&
+                         incoming().packagePrice is number && incoming().packagePrice >= 0 &&
+                         incoming().packagePrice <= incoming().individualServicesTotal + 0.01 &&
+                         incoming().active is bool &&
+                         incoming().archived is bool &&
+                         isValidTimestampPastOrNow(incoming().updatedAt);
+        allow update: if isSignedIn() && isValidId(garageId) && isValidId(packageId) &&
+                         incoming().name is string && incoming().name.size() >= 2 && incoming().name.size() <= 100 &&
+                         incoming().individualServicesTotal is number && incoming().individualServicesTotal >= 0 &&
+                         incoming().discountAmount is number && incoming().discountAmount >= 0 &&
+                         incoming().packagePrice is number && incoming().packagePrice >= 0 &&
+                         incoming().packagePrice <= incoming().individualServicesTotal + 0.01 &&
+                         incoming().active is bool &&
+                         incoming().archived is bool &&
+                         isValidTimestampPastOrNow(incoming().updatedAt) &&
+                         (
+                           isActiveGarageOwner(garageId) ||
+                           (incoming().diff(existing()).affectedKeys().hasOnly(['usageCount', 'updatedAt']) &&
+                            (hasGarageMemberPermission(garageId, 'jobcard.create') || hasGarageMemberPermission(garageId, 'jobcard.update'))) ||
+                           (hasGarageMemberPermission(garageId, 'service.archive') &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['active', 'archived', 'updatedBy', 'updatedByName', 'updatedAt'])) ||
+                           (hasGarageMemberPermission(garageId, 'service.edit') &&
+                            (!incoming().diff(existing()).affectedKeys().hasAny(['packagePrice', 'discountAmount', 'discountValue', 'discountType']) ||
+                              hasGarageMemberPermission(garageId, 'service.price.manage')) &&
+                            (!incoming().diff(existing()).affectedKeys().hasAny(['archived']) ||
+                              hasGarageMemberPermission(garageId, 'service.archive')))
+                         );
+        allow delete: if false;
+      }
+
+      // --- Prompt 09: Immutable Service Price Change History ---
+      match /servicePriceHistory/{historyId} {
+        allow get, list: if isSignedIn() && isValidId(garageId) &&
+                            (isAdmin() || isGarageOwner(garageId) ||
+                             hasGarageMemberPermission(garageId, 'service.price.manage') ||
+                             hasGarageMemberPermission(garageId, 'service.edit') ||
+                             hasGarageMemberPermission(garageId, 'reports.financial'));
+        allow create: if isSignedIn() && isValidId(garageId) && isValidId(historyId) &&
+                         (isActiveGarageOwner(garageId) || hasGarageMemberPermission(garageId, 'service.price.manage') || hasGarageMemberPermission(garageId, 'service.create')) &&
+                         incoming().garageId == garageId &&
+                         incoming().serviceId is string && incoming().serviceId.size() >= 1 &&
+                         incoming().oldPrice is number && incoming().oldPrice >= 0 &&
+                         incoming().newPrice is number && incoming().newPrice >= 0 &&
+                         incoming().changedByUid == request.auth.uid &&
+                         isValidTimestampPastOrNow(incoming().createdAt);
+        // Append-only audit trail
+        allow update, delete: if false;
+      }
+
+      match /preferences/{prefId} {
+        allow get: if isSignedIn() && isValidId(garageId) && (
+                      isGarageOwner(garageId) ||
+                      (prefId == 'ownerDashboard' && (
+                        hasGarageMemberPermission(garageId, 'service.view') ||
+                        hasGarageMemberPermission(garageId, 'jobcard.view') ||
+                        hasGarageMemberPermission(garageId, 'jobcard.estimate.create')
+                      ))
+                    );
+        allow list: if isSignedIn() && isValidId(garageId) && isGarageOwner(garageId);
+        allow create, update: if isSignedIn() && isValidId(garageId) && isValidId(prefId) &&
+                                 isGarageOwner(garageId) &&
+                                 isValidTimestampPastOrNow(incoming().updatedAt);
+        allow delete: if false;
+      }
+    }
+
+    // --- Append-Only Audit Logs ---
+    match /auditLogs/{logId} {
+      allow get: if isSignedIn() && isValidId(logId) &&
+                    (isAdmin() || resource.data.actorUid == request.auth.uid);
+      allow list: if isSignedIn() &&
+                     (isAdmin() || resource.data.actorUid == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(logId) &&
+                       incoming().keys().hasAll([
+                         'actorUid', 'garageId', 'action', 'targetType', 'targetId', 'summary', 'createdAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'actorUid', 'garageId', 'action', 'targetType', 'targetId', 'summary', 'createdAt'
+                       ]) &&
+                       isValidAuditLog(incoming()) &&
+                       incoming().actorUid == request.auth.uid &&
+                       isValidTimestampPastOrNow(incoming().createdAt);
+
+      allow update, delete: if false;
+    }
+
+    match /garageInvitations/{invitationId} {
+      allow get: if isSignedIn() && isValidId(invitationId) && (isAdmin() || resource.data.invitedBy == request.auth.uid);
+      allow list: if isSignedIn() && (isAdmin() || resource.data.invitedBy == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(invitationId) &&
+                       incoming().keys().hasAll([
+                         'garageId', 'invitedBy', 'invitedContact', 'assignedRole',
+                         'invitationStatus', 'createdAt', 'expiresAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'garageId', 'invitedBy', 'invitedContact', 'assignedRole',
+                         'invitationStatus', 'createdAt', 'expiresAt'
+                       ]) &&
+                       isValidInvitation(incoming()) &&
+                       incoming().invitedBy == request.auth.uid &&
+                       incoming().invitationStatus == 'PENDING' &&
+                       isValidTimestampPastOrNow(incoming().createdAt) &&
+                       incoming().expiresAt > request.time &&
+                       (isAdmin() || isActiveGarageOwner(incoming().garageId));
+
+      allow update: if isSignedIn() &&
+                       isValidId(invitationId) &&
+                       isValidInvitation(incoming()) &&
+                       incoming().garageId == existing().garageId &&
+                       incoming().invitedBy == existing().invitedBy &&
+                       incoming().invitedContact == existing().invitedContact &&
+                       incoming().assignedRole == existing().assignedRole &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().expiresAt == existing().expiresAt &&
+                       (
+                         isAdmin() ||
+                         (
+                           existing().invitedBy == request.auth.uid &&
+                           existing().invitationStatus == 'PENDING' &&
+                           incoming().invitationStatus == 'REVOKED' &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['invitationStatus'])
+                         )
+                       );
+
+      allow delete: if isSignedIn() && isValidId(invitationId) && (isAdmin() || resource.data.invitedBy == request.auth.uid);
+    }
+
+    // --- Prompt 04: Admin Platform Settings ---
+    match /platformSettings/{settingId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isAdmin() &&
+                               isValidId(settingId) &&
+                               isValidPlatformSettings(incoming()) &&
+                               isValidTimestampPastOrNow(incoming().updatedAt);
+      allow delete: if false;
+    }
+
+    // --- Prompt 04: Configurable SaaS Subscription Plans ---
+    match /subscriptionPlans/{planId} {
+      allow get, list: if isSignedIn();
+      allow create: if isAdmin() &&
+                       isValidId(planId) &&
+                       isValidSubscriptionPlan(incoming()) &&
+                       isValidTimestampPastOrNow(incoming().createdAt) &&
+                       isValidTimestampPastOrNow(incoming().updatedAt);
+      allow update: if isAdmin() &&
+                       isValidId(planId) &&
+                       isValidSubscriptionPlan(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidTimestampPastOrNow(incoming().updatedAt);
+      // Deactivate plans rather than deleting them
+      allow delete: if false;
+    }
+
+    // --- Prompt 04: Garage Subscriptions ---
+    match /subscriptions/{subscriptionId} {
+      allow get: if isSignedIn() && isValidId(subscriptionId) &&
+                    (isAdmin() || resource.data.ownerId == request.auth.uid);
+      allow list: if isSignedIn() &&
+                     (isAdmin() || resource.data.ownerId == request.auth.uid);
+      allow create: if isAdmin() &&
+                       isValidId(subscriptionId) &&
+                       isValidSubscription(incoming()) &&
+                       isValidTimestampPastOrNow(incoming().createdAt) &&
+                       isValidTimestampPastOrNow(incoming().updatedAt);
+      allow update: if isAdmin() &&
+                       isValidId(subscriptionId) &&
+                       isValidSubscription(incoming()) &&
+                       incoming().garageId == existing().garageId &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidTimestampPastOrNow(incoming().updatedAt);
+      allow delete: if false;
+    }
+
+    // --- Prompt 04: Payment Ledger (Backend/Webhook Writes Exclusively) ---
+    match /platformPayments/{paymentId} {
+      allow get: if isSignedIn() && isValidId(paymentId) &&
+                    (isAdmin() || resource.data.ownerId == request.auth.uid);
+      allow list: if isSignedIn() &&
+                     (isAdmin() || resource.data.ownerId == request.auth.uid);
+      // Clients (even Admin app) may NEVER fabricate or mark payments SUCCEEDED.
+      allow create, update, delete: if false;
+    }
+
+    // --- Prompt 04: Support & Complaint Tickets ---
+    match /supportTickets/{ticketId} {
+      allow get: if isSignedIn() && isValidId(ticketId) &&
+                    (isAdmin() || resource.data.submittedByUid == request.auth.uid);
+      allow list: if isSignedIn() &&
+                     (isAdmin() || resource.data.submittedByUid == request.auth.uid);
+      allow create: if isSignedIn() &&
+                       isValidId(ticketId) &&
+                       isValidSupportTicket(incoming()) &&
+                       incoming().submittedByUid == request.auth.uid &&
+                       incoming().status == 'OPEN' &&
+                       incoming().assignedTo == '' &&
+                       incoming().internalNotes == '' &&
+                       isValidTimestampPastOrNow(incoming().createdAt) &&
+                       isValidTimestampPastOrNow(incoming().updatedAt);
+      allow update: if isSignedIn() &&
+                       isValidId(ticketId) &&
+                       isValidSupportTicket(incoming()) &&
+                       incoming().submittedByUid == existing().submittedByUid &&
+                       incoming().garageId == existing().garageId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidTimestampPastOrNow(incoming().updatedAt) &&
+                       (
+                         isAdmin() &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'priority', 'status', 'assignedTo', 'internalNotes', 'updatedAt'
+                         ])
+                       );
+      allow delete: if false;
+
+      match /replies/{replyId} {
+        allow get, list: if isSignedIn() && isValidId(ticketId) &&
+                            (isAdmin() ||
+                             get(/databases/$(database)/documents/supportTickets/$(ticketId)).data.submittedByUid == request.auth.uid);
+        allow create: if isSignedIn() &&
+                         isValidId(ticketId) &&
+                         isValidId(replyId) &&
+                         incoming().authorUid == request.auth.uid &&
+                         incoming().body is string && incoming().body.size() >= 1 && incoming().body.size() <= 1500 &&
+                         isValidTimestampPastOrNow(incoming().createdAt) &&
+                         (isAdmin() ||
+                          get(/databases/$(database)/documents/supportTickets/$(ticketId)).data.submittedByUid == request.auth.uid);
+        allow update, delete: if false;
+      }
+    }
+
+    // --- Prompt 04: Platform Announcements (Queued for Backend FCM) ---
+    match /platformAnnouncements/{announcementId} {
+      allow get, list: if isSignedIn();
+      allow create: if isAdmin() &&
+                       isValidId(announcementId) &&
+                       isValidAnnouncement(incoming()) &&
+                       incoming().createdBy == request.auth.uid &&
+                       isValidTimestampPastOrNow(incoming().createdAt);
+      allow update, delete: if false;
+    }
+
+    // --- Prompt 04: Backend-Maintained Platform Analytics ---
+    match /platformAnalytics/{docId} {
+      allow get, list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+  }
+}
