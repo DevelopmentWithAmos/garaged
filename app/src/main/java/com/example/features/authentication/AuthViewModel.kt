@@ -31,7 +31,10 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 
-private const val PLATFORM_ADMIN_EMAIL = "builtbiamos@gmail.com"
+private val PLATFORM_ADMIN_EMAILS = setOf(
+    "builtbiamos@gmail.com",
+    "amosanand871@gmail.com"
+)
 
 data class AuthUiActionState(
     val rememberSession: Boolean = true,
@@ -88,7 +91,8 @@ class AuthViewModel(
     }
 
     private fun isPlatformAdmin(user: FirebaseUser): Boolean {
-        return user.isEmailVerified && user.email.equals(PLATFORM_ADMIN_EMAIL, ignoreCase = true)
+        val email = user.email?.lowercase() ?: return false
+        return user.isEmailVerified && email in PLATFORM_ADMIN_EMAILS
     }
 
     fun resolveSession(user: FirebaseUser? = auth.currentUser) {

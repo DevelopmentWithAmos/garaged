@@ -268,6 +268,34 @@ test("Audit logs are append-only and verified Admin can approve garages", async 
   );
 });
 
+test("Secondary verified admin email (amosanand871@gmail.com) gets admin access only when email is verified", async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("garages").doc("garage_alice").set(validGarage(OWNER_UID, "PENDING"));
+  });
+
+  const unverifiedDb = testEnv.authenticatedContext("spoof_2", {
+    email: "amosanand871@gmail.com",
+    email_verified: false,
+  }).firestore();
+  await assertFails(
+    unverifiedDb.collection("garages").doc("garage_alice").update({
+      registrationStatus: "ACTIVE",
+      updatedAt: nowPast(),
+    })
+  );
+
+  const secondaryAdminDb = testEnv.authenticatedContext("admin_secondary", {
+    email: "amosanand871@gmail.com",
+    email_verified: true,
+  }).firestore();
+  await assertSucceeds(
+    secondaryAdminDb.collection("garages").doc("garage_alice").update({
+      registrationStatus: "ACTIVE",
+      updatedAt: nowPast(),
+    })
+  );
+});
+
 test("Active garage owner can create STAFF invite with future expiry", async () => {
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
     await ctx.firestore().collection("garages").doc("garage_alice").set(validGarage(OWNER_UID, "ACTIVE"));

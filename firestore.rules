@@ -31,7 +31,7 @@ service cloud.firestore {
         ('email_verified' in request.auth.token &&
          request.auth.token.email_verified == true &&
          'email' in request.auth.token &&
-         request.auth.token.email == 'builtbiamos@gmail.com') ||
+         request.auth.token.email in ['builtbiamos@gmail.com', 'amosanand871@gmail.com']) ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }

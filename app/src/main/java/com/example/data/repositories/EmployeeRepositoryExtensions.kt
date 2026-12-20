@@ -231,7 +231,7 @@ suspend fun OwnerFirebaseRepository.assignJobCardToMechanics(
             "expectedCompletionMs" to expectedCompletionMs,
             "assignedByUid" to uid,
             "assignedByName" to actorName.trim(),
-            "status" to JobAssignmentStatus.ASSIGNED.name,
+            "status" to JobAssignmentStatus.PENDING.name,
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
         )

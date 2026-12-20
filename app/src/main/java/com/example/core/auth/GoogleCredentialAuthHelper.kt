@@ -38,12 +38,22 @@ tailrec fun Context?.findActivity(): Activity? = when (this) {
  */
 fun attemptAutoSignIn(
     context: Context,
-    credentialManager: CredentialManager,
+    credentialManager: CredentialManager?,
     onAuthSuccess: () -> Unit,
     onUnauthenticated: () -> Unit,
     scope: CoroutineScope
 ) {
-    if (Firebase.auth.currentUser != null) {
+    if (credentialManager == null) {
+        onUnauthenticated()
+        return
+    }
+    val hasUser = try {
+        Firebase.auth.currentUser != null
+    } catch (_: Exception) {
+        onUnauthenticated()
+        return
+    }
+    if (hasUser) {
         onAuthSuccess()
         return
     }
@@ -89,12 +99,16 @@ fun attemptAutoSignIn(
  */
 fun onGoogleSignInClicked(
     context: Context,
-    credentialManager: CredentialManager,
+    credentialManager: CredentialManager?,
     scope: CoroutineScope,
     onAuthSuccess: () -> Unit,
     onAuthError: (String) -> Unit,
     onAuthCancelled: () -> Unit
 ) {
+    if (credentialManager == null) {
+        onAuthError("Google Sign-In services are unavailable on this device.")
+        return
+    }
     val activity = context.findActivity() ?: run {
         onAuthError("Unable to open Google Sign-In right now. Please reopen the app and try again.")
         return
@@ -136,18 +150,22 @@ fun onGoogleSignInClicked(
  * Clears Credential Manager state safely inside NonCancellable before signing out of Firebase Auth.
  */
 fun signOutWithCleanup(
-    credentialManager: CredentialManager,
+    credentialManager: CredentialManager?,
     scope: CoroutineScope,
     onSignOutComplete: () -> Unit
 ) {
     scope.launch {
         withContext(NonCancellable) {
             try {
-                credentialManager.clearCredentialState(ClearCredentialStateRequest())
+                credentialManager?.clearCredentialState(ClearCredentialStateRequest())
             } catch (e: Exception) {
                 Log.w("Auth", "Failed to clear credential state: ${e.message}")
             } finally {
-                Firebase.auth.signOut()
+                try {
+                    Firebase.auth.signOut()
+                } catch (e: Exception) {
+                    Log.w("Auth", "Failed to sign out of FirebaseAuth: ${e.message}")
+                }
                 onSignOutComplete()
             }
         }

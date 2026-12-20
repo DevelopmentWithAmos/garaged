@@ -171,9 +171,6 @@ data class FirestoreVehicle(
                 uploadedByName = map["uploadedByName"] as? String ?: ""
             )
         }
-
-    val parsedSelectedServices: List<JobCardServiceSnapshot>
-        get() = selectedServices.map { map -> JobCardServiceSnapshot.fromMap(map) }
 }
 
 @Keep
@@ -287,6 +284,9 @@ data class FirestoreJobCard(
                 uploadedByName = map["uploadedByName"] as? String ?: ""
             )
         }
+
+    val parsedSelectedServices: List<JobCardServiceSnapshot>
+        get() = selectedServices.map { map -> JobCardServiceSnapshot.fromMap(map) }
 }
 
 @Keep

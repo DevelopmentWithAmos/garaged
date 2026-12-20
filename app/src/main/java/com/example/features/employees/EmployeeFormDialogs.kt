@@ -89,7 +89,7 @@ fun AddEditEmployeeDialog(
         containerColor = CardSurface,
         title = {
             Text(
-                if (existing == null) "Add ${defaultRole.displayName}" else "Edit ${defaultRole.displayName} • ${existing.employeeId}",
+                if (existing == null) "Add ${defaultRole.label}" else "Edit ${defaultRole.label} • ${existing.employeeId}",
                 color = PrimaryNavy,
                 style = MaterialTheme.typography.titleLarge
             )
@@ -146,7 +146,7 @@ fun AddEditEmployeeDialog(
                     Text("Assigned Branch", style = MaterialTheme.typography.labelMedium, color = PrimaryNavy)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         branches.forEach { br ->
-                            SelectablePillChip(br.branchName, branchId == br.id, { branchId = br.id })
+                            SelectablePillChip(br.name, branchId == br.id, { branchId = br.id })
                         }
                     }
                 }

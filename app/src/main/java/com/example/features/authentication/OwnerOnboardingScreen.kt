@@ -48,6 +48,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -60,6 +61,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.core.auth.findActivity
 import com.example.core.widgets.AmbientGlowBackground
 import com.example.core.widgets.AppHeader
 import com.example.core.widgets.BadgeTone
@@ -108,7 +110,7 @@ fun OwnerOnboardingScreen(
     }
     var validationError by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
-    var backPressedTime = remember { 0L }
+    var backPressedTime by remember { mutableLongStateOf(0L) }
 
     BackHandler(enabled = step > 1) {
         step -= 1
@@ -118,7 +120,7 @@ fun OwnerOnboardingScreen(
     BackHandler(enabled = step == 1) {
         val currentTime = System.currentTimeMillis()
         if (currentTime - backPressedTime < 2000L) {
-            (context as? android.app.Activity)?.finish()
+            context.findActivity()?.finish()
         } else {
             backPressedTime = currentTime
             android.widget.Toast.makeText(context, "Press back again to exit", android.widget.Toast.LENGTH_SHORT).show()

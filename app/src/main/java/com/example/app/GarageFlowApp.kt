@@ -1,11 +1,13 @@
 package com.example.app
 
+import android.util.Log
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -16,7 +18,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
-import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -46,7 +47,17 @@ import com.example.features.owner.OwnerWorkspaceHost
 import com.example.features.rbac.RbacWorkspaceHost
 import com.example.features.splash.SplashScreen
 import com.example.ui.theme.GarageFlowTheme
+import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+
+private data class FirebaseStartupState(
+    val db: FirebaseFirestore? = null,
+    val auth: FirebaseAuth? = null,
+    val errorMessage: String? = null
+)
 
 @Composable
 fun GarageFlowApp(
@@ -55,73 +66,126 @@ fun GarageFlowApp(
     val foundationState by foundationViewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember { CredentialManager.create(context) }
-
-    val authViewModel: AuthViewModel = viewModel(
-        factory = viewModelFactory {
-            initializer {
-                val app = checkNotNull(this[APPLICATION_KEY])
-                val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
-                AuthViewModel(GarageFlowFirebaseRepository(db))
-            }
-        }
-    )
-
-    val adminViewModel: AdminViewModel = viewModel(
-        factory = viewModelFactory {
-            initializer {
-                val app = checkNotNull(this[APPLICATION_KEY])
-                val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
-                AdminViewModel(AdminFirebaseRepository(db))
-            }
-        }
-    )
-
-    val ownerViewModel: OwnerViewModel = viewModel(
-        factory = viewModelFactory {
-            initializer {
-                val app = checkNotNull(this[APPLICATION_KEY])
-                val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
-                OwnerViewModel(OwnerFirebaseRepository(db))
-            }
-        }
-    )
-
-    val sessionState by authViewModel.sessionState.collectAsStateWithLifecycle()
-    val actionState by authViewModel.actionState.collectAsStateWithLifecycle()
-    val adminGarages by authViewModel.adminGarages.collectAsStateWithLifecycle()
-    val garageMembers by authViewModel.garageMembers.collectAsStateWithLifecycle()
-    val permissionLogs by authViewModel.permissionLogs.collectAsStateWithLifecycle()
-    val auditLogs by authViewModel.auditLogs.collectAsStateWithLifecycle()
-    val invitations by authViewModel.invitations.collectAsStateWithLifecycle()
-
-    var splashFinished by rememberSaveable { mutableStateOf(false) }
-    var showAccountSheet by rememberSaveable { mutableStateOf(false) }
-    var showSupportDialog by rememberSaveable { mutableStateOf(false) }
-
-    val performSignOut: () -> Unit = {
-        showAccountSheet = false
-        showSupportDialog = false
-        adminViewModel.stopStreams()
-        ownerViewModel.stopStreams()
-        signOutWithCleanup(
-            credentialManager = credentialManager,
-            scope = scope,
-            onSignOutComplete = { authViewModel.resolveSession(null) }
-        )
+    val credentialManager = remember(context) {
+        runCatching { CredentialManager.create(context) }
+            .onFailure { Log.w("GarageFlowApp", "CredentialManager unavailable", it) }
+            .getOrNull()
     }
 
-    GarageFlowTheme(
-        glassEffectsEnabled = foundationState.glassEffectsEnabled
-    ) {
-        if (!splashFinished) {
-            SplashScreen(onFinished = { splashFinished = true })
-            return@GarageFlowTheme
+    var splashFinished by rememberSaveable { mutableStateOf(false) }
+    var firebaseRetryKey by rememberSaveable { mutableIntStateOf(0) }
+
+    val firebaseStartup = remember(context.applicationContext, firebaseRetryKey) {
+        val appContext = context.applicationContext
+        runCatching {
+            if (FirebaseApp.getApps(appContext).isEmpty()) {
+                FirebaseApp.initializeApp(appContext)
+                    ?: throw IllegalStateException("Firebase configuration is missing on this device.")
+            }
+            val databaseId = appContext.getString(R.string.firestore_database_id).trim()
+            require(databaseId.isNotEmpty()) { "Firestore database ID is missing." }
+            FirebaseStartupState(
+                db = FirebaseFirestore.getInstance(databaseId),
+                auth = Firebase.auth
+            )
+        }.getOrElse { error ->
+            Log.e("GarageFlowApp", "Firebase startup failed", error)
+            FirebaseStartupState(
+                errorMessage = error.localizedMessage?.takeIf { it.isNotBlank() }
+                    ?: "Unable to initialize Firebase services. Please try again."
+            )
+        }
+    }
+
+    val db = firebaseStartup.db
+    val auth = firebaseStartup.auth
+    if (db == null || auth == null) {
+        GarageFlowTheme(glassEffectsEnabled = foundationState.glassEffectsEnabled) {
+            if (!splashFinished) {
+                SplashScreen(onFinished = { splashFinished = true })
+                return@GarageFlowTheme
+            }
+            AmbientGlowBackground {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    ErrorState(
+                        title = "Startup Initialization Failed",
+                        message = firebaseStartup.errorMessage ?: "Unable to connect to cloud services.",
+                        retryLabel = "Retry",
+                        onRetry = { firebaseRetryKey += 1 }
+                    )
+                }
+            }
+        }
+        return
+    }
+
+    key(firebaseRetryKey) {
+        val authViewModel: AuthViewModel = viewModel(
+            key = "auth_$firebaseRetryKey",
+            factory = viewModelFactory {
+                initializer {
+                    AuthViewModel(GarageFlowFirebaseRepository(db, auth), auth)
+                }
+            }
+        )
+
+        val adminViewModel: AdminViewModel = viewModel(
+            key = "admin_$firebaseRetryKey",
+            factory = viewModelFactory {
+                initializer {
+                    AdminViewModel(AdminFirebaseRepository(db, auth))
+                }
+            }
+        )
+
+        val ownerViewModel: OwnerViewModel = viewModel(
+            key = "owner_$firebaseRetryKey",
+            factory = viewModelFactory {
+                initializer {
+                    OwnerViewModel(OwnerFirebaseRepository(db, auth))
+                }
+            }
+        )
+
+        val sessionState by authViewModel.sessionState.collectAsStateWithLifecycle()
+        val actionState by authViewModel.actionState.collectAsStateWithLifecycle()
+        val adminGarages by authViewModel.adminGarages.collectAsStateWithLifecycle()
+        val garageMembers by authViewModel.garageMembers.collectAsStateWithLifecycle()
+        val permissionLogs by authViewModel.permissionLogs.collectAsStateWithLifecycle()
+        val auditLogs by authViewModel.auditLogs.collectAsStateWithLifecycle()
+        val invitations by authViewModel.invitations.collectAsStateWithLifecycle()
+
+        var showAccountSheet by rememberSaveable { mutableStateOf(false) }
+        var showSupportDialog by rememberSaveable { mutableStateOf(false) }
+
+        val performSignOut: () -> Unit = {
+            showAccountSheet = false
+            showSupportDialog = false
+            adminViewModel.stopStreams()
+            ownerViewModel.stopStreams()
+            signOutWithCleanup(
+                credentialManager = credentialManager,
+                scope = scope,
+                onSignOutComplete = { authViewModel.resolveSession(null) }
+            )
         }
 
-        when (val session = sessionState) {
-            AuthSessionState.Initializing -> {
-                AmbientGlowBackground {
+        GarageFlowTheme(
+            glassEffectsEnabled = foundationState.glassEffectsEnabled
+        ) {
+            if (!splashFinished) {
+                SplashScreen(onFinished = { splashFinished = true })
+                return@GarageFlowTheme
+            }
+
+            when (val session = sessionState) {
+                AuthSessionState.Initializing -> {
+                    AmbientGlowBackground {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         LoadingIndicator(label = "Checking GarageFlow session...")
                     }
@@ -321,4 +385,5 @@ fun GarageFlowApp(
             }
         }
     }
+}
 }

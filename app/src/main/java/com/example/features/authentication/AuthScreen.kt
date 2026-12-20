@@ -34,9 +34,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -52,6 +54,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.core.auth.attemptAutoSignIn
+import com.example.core.auth.findActivity
 import com.example.core.auth.onGoogleSignInClicked
 import com.example.core.widgets.AmbientGlowBackground
 import com.example.core.widgets.BadgeTone
@@ -81,16 +84,20 @@ fun AuthScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember { CredentialManager.create(context) }
+    val credentialManager = remember(context) {
+        runCatching { CredentialManager.create(context) }
+            .onFailure { Log.w("AuthScreen", "CredentialManager unavailable", it) }
+            .getOrNull()
+    }
 
     var isLoading by remember { mutableStateOf(false) }
     var authError by remember { mutableStateOf<String?>(null) }
-    var backPressedTime = remember { 0L }
+    var backPressedTime by remember { mutableLongStateOf(0L) }
 
     BackHandler {
         val currentTime = System.currentTimeMillis()
         if (currentTime - backPressedTime < 2000L) {
-            (context as? android.app.Activity)?.finish()
+            context.findActivity()?.finish()
         } else {
             backPressedTime = currentTime
             android.widget.Toast.makeText(context, "Press back again to exit", android.widget.Toast.LENGTH_SHORT).show()
